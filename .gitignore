@@ -1,0 +1,22 @@
+# 构建产物
+target/
+build/
+out/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# 本地真实配置（含数据库密码等凭据）禁止提交
+src/main/resources/application-local.yml
+
+# 运行时产物
+*.log
+logs/
+.uploads/
+tmp/
+
+# 系统文件
+.DS_Store
+Thumbs.db

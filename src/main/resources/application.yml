@@ -1,0 +1,118 @@
+server:
+  port: 8080
+
+spring:
+  # 本地默认激活 local profile：真实凭据放在 application-local.yml 且不提交仓库
+  # 新环境请复制一份 application-local.yml 或通过环境变量注入
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:local}
+  servlet:
+    multipart:
+      max-file-size: 10MB # 单文件上限 单张分段图片足够用
+      max-request-size: 30MB # 多分段上传 5张×10MB留余量
+  datasource: # P1起产品化模式启动即依赖Oracle 诊断开关模式见ocr.p0-*
+    driver-class-name: oracle.jdbc.OracleDriver
+    url: jdbc:oracle:thin:@//${ORACLE_HOST:}:${ORACLE_PORT:1522}/${ORACLE_SERVICE:orcl}
+    username: ${ORACLE_USER:}
+    password: ${ORACLE_PASSWORD:}
+    hikari:
+      maximum-pool-size: 8
+      minimum-idle: 2
+      connection-timeout: 8000
+      max-lifetime: 1800000
+      keepalive-time: 120000  # 2分钟心跳：公网共享库空闲连接会被掐(ORA-17008实测) 心跳保活+主动剔除死连接
+
+# 豆包火山方舟配置
+ark:
+  base-url: https://ark.cn-beijing.volces.com/api/v3 # 仅填API根路径 chat/completions由代码自动拼接
+  # 环境变量注入 防止密钥误提交仓库 启动前需设置ARK_API_KEY
+  api-key: ${ARK_API_KEY:}
+#  endpoint-id: ep-20260909171714-6ts6p
+  endpoint-id: ep-m-20260922092745-bttmx
+  pdf-dpi: 150 # PDF转图片分辨率 150足够识别发票文字
+  pdf-max-pages: 10 # PDF页数上限 控制单次请求图片数量与调用成本
+  max-tokens: 4096 # 默认最大输出token数
+  max-tokens-material: 4096 # 材料费明细行多 输出schema精简后4096足够
+  json-mode: true # 强制JSON输出 接入点模型不支持报错时改为false
+  connect-timeout: 5000
+  read-timeout: 60000 # 材料费长输出耗时更久 读取超时放宽
+  eval-enabled: false # 回归评估端点/invoice/eval开关 仅true时注册 手动触发产生真实模型调用费用
+  image-max-dimension: 0 # 图像长边像素上限 0=不处理 启用(建议2000)前需先开eval-enabled过回归集 分数不降再启用
+  # 向量化模型（凭证查重指纹向量化用） 与chat同账号同api-key 仅指定模型即可 实测输出维度2048
+  embedding-model: ${ARK_EMBEDDING_MODEL:doubao-embedding-vision-251215}
+  embedding-dim: ${ARK_EMBEDDING_DIM:2048}
+
+# 材料费术语映射表 代码级后处理兜底 模型输出纯英文物料名命中patterns时归一化为standard 词边界匹配不区分大小写
+invoice:
+  material-terms:
+    - standard: 美工刀
+      patterns: [ond cutttr, cuttur, cuttr, utility cutter]
+    - standard: 玻璃刀
+      patterns: [glass cutter]
+    - standard: 刮刀(油灰刀)
+      patterns: [spatula]
+    - standard: 带轴承合页
+      patterns: [bearing hinge, hinge w/ bearing]
+    - standard: 焊接合页
+      patterns: [welding hinge, weld hinge]
+    - standard: 枪钉
+      patterns: [gun nals, gun nasls, gun nails]
+    - standard: 脚垫
+      patterns: [foot rug]
+    - standard: 纸袋
+      patterns: [paper bag]
+
+# ============ P0 产品化配置（Oracle + SMTP + 诊断开关） ============
+# 凭据安全：所有敏感项均无默认值 由环境变量或 application-local.yml（不提交仓库）注入
+ocr:
+  p0-diagnose: false # true时启动执行Oracle五查诊断（版本/字符集/OCR_对象冲突/建表权限冒烟）
+  p0-ddl: false      # 诊断通过后置true 全量执行db/oracle/ocr_schema.sql建表
+  p0-smtp: false     # true时启动执行SMTP发信探针
+  oracle:
+    host: ${ORACLE_HOST:}
+    port: ${ORACLE_PORT:1522}   # 五查实测：真实库在1522（1521为同机另一套库）
+    user: ${ORACLE_USER:}
+    password: ${ORACLE_PASSWORD:}
+    # 已实测命中 service=orcl（19c Enterprise）
+    services: ${ORACLE_SERVICES:orcl}
+  smtp:
+    host: ${SMTP_HOST:smtp.qq.com}
+    port: ${SMTP_PORT:465}
+    user: ${SMTP_USER:}
+    password: ${SMTP_PASS:}   # SMTP授权码 仅环境变量注入 禁止落库
+    from: ${SMTP_FROM:}
+    to: ${OCR_MAIL_TO:}   # P0探针测试收件邮箱（登录验证码动态发往用户邮箱 不用此项）
+    ssl: ${SMTP_SSL:true} # 465用SSL 587改false走STARTTLS
+  security:
+    enabled: ${OCR_SECURITY:false} # 当前默认关闭JWT鉴权（本地演示） 产品环境须设为true找回登录校验
+  demo: # 免登录演示模式下 保存凭证归属的固定租户/用户 仅 security.enabled=false 时生效
+    tenant-id: ${OCR_DEMO_TENANT_ID:990001}
+    user-id: ${OCR_DEMO_USER_ID:990001}
+    tenant-name: ${OCR_DEMO_TENANT_NAME:演示租户}
+    tenant-code: ${OCR_DEMO_TENANT_CODE:DEMO}
+    user-email: ${OCR_DEMO_USER_EMAIL:demo@local}
+    user-role: ${OCR_DEMO_USER_ROLE:USER}
+  jwt:
+    secret: ${OCR_JWT_SECRET:} # 必须环境变量注入≥32字节 代码不保留默认值
+    expire-days: 7
+  code: # 登录验证码策略
+    ttl-minutes: 5
+    cooldown-seconds: 60
+    daily-limit: 10
+    max-attempts: 5
+    log-plaintext: ${OCR_CODE_LOG:false} # dev联调看码用 上线必须false
+  platform: # 平台管理员种子账号（单人） 首登后改密
+    email: ${OCR_PLATFORM_EMAIL:platform@invoice-ocr.local}
+    password: ${OCR_PLATFORM_PASSWORD:}
+
+# ============ RAG 凭证查重（向量库） ============
+# 默认开启 启动自动建表/增量同步/保存后查重 异常只降级不影响主识别链路 可用 RAG_DUP_ENABLED=false 关闭
+rag:
+  duplicate-check:
+    enabled: ${RAG_DUP_ENABLED:true}   # 总开关 false时RAG相关Bean不装配 零影响
+    amount-tolerance: 1.0               # SQL粗筛金额容差(元) 同票OCR两次读数可能有微小差异
+    date-window-days: 3                 # SQL粗筛日期窗口(天) 前后各N天
+    similarity-threshold: 0.92          # 通道A阈值：完整指纹(含商户名)相似度 高于此值判疑似
+    channel-b-threshold: 0.95           # 通道B阈值：金额/日期完全相同且不含商户名的指纹相似度 高于此值判疑似
+    top-k: 5                            # 返回疑似重复的最大条数
+    sync-batch-size: 100                # 启动增量同步每批向量化条数 避免内存炸/接口限流
